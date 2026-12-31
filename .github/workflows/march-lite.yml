@@ -1,0 +1,132 @@
+name: Soviet March Lite Full-Fidelity
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/march-lite.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  TITLE: Soviet March
+  ARTIST: 'James Hannigan & The Skywalker Symphony Chorus'
+  INPUT: 'tests/assets/MP3/Soviet March(苏维埃进行曲) - James Hannigan & The Skywalker Symphony Chorus.mp3'
+  PIANO_GAME_LANGUAGE: auto
+  PIANO_TITLE_FONT: /tmp/title.otf
+  OMP_NUM_THREADS: '3'
+  MKL_NUM_THREADS: '3'
+  OPENBLAS_NUM_THREADS: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  PIP_NO_CACHE_DIR: '1'
+  HF_HUB_DISABLE_XET: '1'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Serpens-HBC672/Audio-Processing-Misc
+          ref: de35f556fbc95eaa3d895f7ce6dd6f5f67fbb740
+          sparse-checkout: |
+            cli
+            src
+            tools
+            desktop
+            docs
+            samples
+            tests/assets/MP3
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Prepare Full-Fidelity with both instrument reviewers
+        run: |
+          test "$(git hash-object "$INPUT")" = f01ea131572c5b9ec9103bbd58842c18a0bcb3a0
+          if ! command -v ffmpeg; then
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo apt-get install -y ffmpeg
+          fi
+          ffprobe -v error -show_entries format=duration:format_tags=title,artist "$INPUT"
+          df -h /; free -h
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+          sudo fallocate -l 5G /tmp/apm-swap
+          sudo chmod 600 /tmp/apm-swap
+          sudo mkswap /tmp/apm-swap
+          sudo swapon /tmp/apm-swap
+          cargo build --release --locked
+          target/release/piano choose --preset full-fidelity --verify-with yourmt3,transkun --device cpu --install --export midi
+      - name: Analyze entire song once
+        run: |
+          df -h /; free -h
+          target/release/piano choose "$INPUT" --preset full-fidelity --verify-with yourmt3,transkun --device cpu --run --export midi -o takes
+          git rev-parse HEAD > takes/revision.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: march-analysis
+          if-no-files-found: error
+          path: |
+            takes/revision.txt
+            takes/*.json
+            takes/*.mid
+            takes/stems/*.mid
+            takes/cover/input.sheetsage.json
+            takes/yourmt3/*.mid
+            takes/transkun/*.json
+            takes/game/*.json
+            takes/rosvot/*.json
+      - name: Render Lite and check the complete video
+        run: |
+          sudo apt-get install -y fonts-noto-cjk
+          pip install fonttools
+          pyftsubset /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc --font-number=0 --text="$TITLE $ARTIST" --output-file="$PIANO_TITLE_FONT"
+          npm ci --ignore-scripts --no-audit --no-fund
+          target/release/piano convert takes/source.mid --playable --fidelity-guide takes/fidelity-guide.json --sound lite --title "$TITLE" --artist "$ARTIST" --height 1080 --fps 60 --export midi,mp4 -o ready
+          mv ready/piano.mp4 ready/Soviet-March-A-Lite.mp4
+          v=ready/Soviet-March-A-Lite.mp4
+          ffprobe -v error -show_streams -of json "$v" > streams.json
+          jq -e '.streams | length==2 and .[0].width==1920 and .[0].height==1080 and .[0].avg_frame_rate=="60/1" and .[1].codec_name=="aac" and (((.[0].duration|tonumber)-(.[1].duration|tonumber))|fabs)<0.05' streams.json
+          jq '.streams[]|[.codec_name,.duration]' streams.json
+          ffmpeg -v error -xerror -i "$v" -f null -
+          sha256sum "$v"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Soviet-March-A-Lite
+          path: ready/Soviet-March-A-Lite.mp4
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: March-piano
+          path: |
+            ready/*.mid
+            ready/*.json
+  archive:
+    needs: analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n Soviet-March-A-Lite -D movie
+          gh run download "$GITHUB_RUN_ID" -n March-piano -D piano
+          gh run download "$GITHUB_RUN_ID" -n march-analysis -D data
+          mkdir -p APM-Assets/{MP4,MIDI}
+          v=APM-Assets/MP4/Soviet-March-A-Lite.mp4
+          test ! -e "$v"
+          mv movie/Soviet-March-A-Lite.mp4 "$v"
+          cp piano/piano.mid APM-Assets/MIDI/Soviet-March-A.mid
+          cp data/source.mid APM-Assets/MIDI/Soviet-March-source.mid
+          git add -- APM-Assets
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Archive Soviet March Full-Fidelity A Lite and MIDI"
+          git push origin HEAD:main
