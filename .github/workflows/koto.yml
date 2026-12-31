@@ -47,7 +47,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52949937307 --repo "$GITHUB_REPOSITORY" -n koto-analysis -D takes
-      - name: Set up engraving, samples and renderer
+      - name: Set up engraving, restore previously rendered MIDI
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
           sudo apt-get -o Acquire::Retries=3 update -qq
@@ -56,66 +58,13 @@ jobs:
           pyftsubset /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc --font-number=0 --text="$TITLE $ARTIST" --output-file="$PIANO_TITLE_FONT"
           npm ci --ignore-scripts --no-audit --no-fund
           cargo build --release --locked
-          target/release/piano install-samples
-      - name: Render A and B from one arrangement and match all three soundtracks
-        run: |
-          python - <<'PY'
-          from tests.studio_compare import *
-          import os
-          root=Path('takes')
-          assert digest(root/'source.mid')==read(root/'run.json')['takes']['fidelity']['sha256']
-          binary="target/release/piano"
-          credits=["--title",os.environ["TITLE"],"--artist",os.environ["ARTIST"]]
-          levels={}
-          for mode in ['A','B','Lite']:
-              path=Path(mode)
-              src=root/'source.mid' if mode!='Lite' else Path('A/piano.json')
-              flags=['--fidelity-guide',root/'fidelity-guide.json'] if mode!='Lite' else []
-              if mode=='A': flags.append('--playable')
-              run(binary,'convert',src,'-o',path,*flags,'--sound','lite' if mode=='Lite' else 'concert','--height','1080','--fps','60','--export','mp4,wav',*credits)
-              levels[mode]=measure(path/'piano.wav')
-              print(mode,levels[mode],len(read(path/'piano.json')['notes']))
-          assert len(read(Path('A/piano.json'))['notes'])==len(read(Path('Lite/piano.json'))['notes'])
-          target=min(-18.,*(lu-tp-1.8 for lu,tp in levels.values()))
-          for mode,(lu,tp) in levels.items():
-              d=Path(mode)
-              run('ffmpeg','-v','error','-i',d/'piano.mp4','-i',d/'piano.wav','-map','0:v','-map','1:a','-c:v','copy','-af',f'volume={target-lu}dB','-c:a','aac','-b:a','256k','-movflags','+faststart',d/'final.mp4')
-              video=d/'final.mp4'
-              l,p=measure(video)
-              print('CHECK',mode,l,p,video.stat().st_size)
-              assert abs(l-target)<0.6 and p<0
-              st=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',video]))['streams']
-              assert (st[0]['width'],st[0]['height'],st[0]['r_frame_rate'])==(1920,1080,'60/1')
-              assert abs(float(st[0]['duration'])-float(st[1]['duration']))<0.05
-              run('ffmpeg','-v','error','-xerror','-i',video,'-f','null','-')
-          PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: KOTOKO-A-Concert
-          compression-level: 0
-          path: A/final.mp4
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: KOTOKO-B-Concert
-          compression-level: 0
-          path: B/final.mp4
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: KOTOKO-A-Lite
-          compression-level: 0
-          path: Lite/final.mp4
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: MIDI
-          path: |
-            takes/source.mid
-            A/piano.mid
-            B/piano.mid
+          gh run download 52967486603 --repo "$GITHUB_REPOSITORY" -n MIDI -D prior
+          cp -r prior/A prior/B .
+          target/release/piano choose --preset engrave --install --device cpu --export xml
       - name: Engrave both arrangements with MuseScore
         env:
           PIANO_PERF2SCORE_PYTHON: ${{ github.workspace }}/models/runtimes/inference-cpu/bin/python
         run: |
-          target/release/piano choose --preset engrave --install --device cpu --export xml
           python - <<'PY'
           from tests.studio_compare import *
           import os,fitz
@@ -132,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: scores-and-audio
+          name: KOTOKO-Scores
           path: |
             A/*.pdf
             B/*.pdf
@@ -140,36 +89,3 @@ jobs:
             B/*.musicxml
             A/*.json
             B/*.json
-            A/*.wav
-            B/*.wav
-            Lite/*.wav
-  archive:
-    needs: export
-    if: always() && needs.export.result != 'skipped'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download "$GITHUB_RUN_ID" -n MIDI -D data
-          mkdir -p APM-Assets/{MP4,MIDI}
-          for m in A B; do
-            gh run download "$GITHUB_RUN_ID" -n "KOTOKO-$m-Concert" -D "$m"
-            label='A Playable'
-            if [ "$m" = B ]; then label='B Complete'; fi
-            test "$(stat -c%s "$m/final.mp4")" -lt 104857600
-            dest="APM-Assets/MP4/恋ひ恋う縁 - KOTOKO - Full-Fidelity $label - Concert.mp4"
-            test ! -e "$dest"
-            mv "$m/final.mp4" "$dest"
-            cp "data/$m/piano.mid" "APM-Assets/MIDI/KOTOKO-$m.mid"
-          done
-          cp data/takes/source.mid APM-Assets/MIDI/KOTOKO-source.mid
-          git add -- APM-Assets
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Archive KOTOKO Concert A and B separately"
-          git push origin HEAD:main
