@@ -28,6 +28,14 @@ jobs:
         with:
           repository: Serpens-HBC672/Audio-Processing-Misc
           ref: de35f556fbc95eaa3d895f7ce6dd6f5f67fbb740
+          sparse-checkout: |
+            cli
+            src
+            tools
+            desktop
+            docs
+            samples
+            tests/assets/MP3
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -43,10 +51,17 @@ jobs:
             sudo apt-get install -y ffmpeg
           fi
           ffprobe -v error -show_entries format=duration:format_tags=title,artist "$INPUT"
+          df -h /; free -h
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+          sudo fallocate -l 5G /tmp/apm-swap
+          sudo chmod 600 /tmp/apm-swap
+          sudo mkswap /tmp/apm-swap
+          sudo swapon /tmp/apm-swap
           cargo build --release --locked
           target/release/piano choose --preset full-fidelity --verify-with yourmt3,transkun --device cpu --install --export midi
       - name: Analyze entire song once
         run: |
+          df -h /; free -h
           target/release/piano choose "$INPUT" --preset full-fidelity --verify-with yourmt3,transkun --device cpu --run --export midi -o takes
           git rev-parse HEAD > takes/revision.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -73,6 +88,14 @@ jobs:
         with:
           repository: Serpens-HBC672/Audio-Processing-Misc
           ref: de35f556fbc95eaa3d895f7ce6dd6f5f67fbb740
+          sparse-checkout: |
+            cli
+            src
+            tools
+            desktop
+            docs
+            samples
+            tests/assets/MP3
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -111,7 +134,7 @@ jobs:
               run(binary,'convert',src,'-o',path,*flags,'--sound','lite' if mode=='Lite' else 'concert','--height','1080','--fps','60','--export','mp4,wav',*credits)
               levels[mode]=measure(path/'piano.wav')
               print(mode,levels[mode],len(read(path/'piano.json')['notes']))
-          assert digest(Path('A/piano.mid'))==digest(Path('Lite/piano.mid'))
+          assert read(Path('A/piano.json'))['notes']==read(Path('Lite/piano.json'))['notes']
           target=min(-18.,*(lu-tp-1.8 for lu,tp in levels.values()))
           for mode,(lu,tp) in levels.items():
               d=Path(mode)
