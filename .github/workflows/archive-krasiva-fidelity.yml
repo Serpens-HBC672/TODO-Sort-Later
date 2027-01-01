@@ -1,0 +1,60 @@
+name: Archive Krasiva verified assets
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/archive-krasiva-fidelity.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - name: Download and verify authorized APM output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/Serpens-HBC672/Audio-Processing-Misc/actions/artifacts/18395430845/zip -o /tmp/krasiva.zip
+          echo '053c5dc3cb6154cbe58a0b90f93960b94c7fc8a837a78aaa56067de0d958c7e9  /tmp/krasiva.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          stem = 'Красива - Перемотка - Full-Fidelity A Playable - Lite'
+          assets = {
+              stem + '.midi': ('MIDI', 'a43afa8c5f20129cba0c6fa08f8d6f574d2facd9a5fc656ac44680b6d31db03a'),
+              stem + '.mp4': ('MP4', '76c3236b8cd42458e359a79f5dd7c00a5d8837ad3a405758166efba9de79b981'),
+          }
+          with zipfile.ZipFile('/tmp/krasiva.zip') as z:
+              assert sorted(z.namelist()) == sorted(assets), z.namelist()
+              contents = {}
+              for name, (folder, expected) in assets.items():
+                  info = z.getinfo(name)
+                  assert 0 < info.file_size < 100*1024*1024
+                  data = z.read(info)
+                  assert hashlib.sha256(data).hexdigest() == expected
+                  path = pathlib.Path('APM-Assets') / folder / name
+                  assert not path.exists() or path.read_bytes() == data, f'Conflicting existing file {path}'
+                  contents[path] = data
+              for path, data in contents.items():
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  path.write_bytes(data)
+                  print(f'{len(data)} bytes {hashlib.sha256(data).hexdigest()} {path}')
+          PY
+      - name: Commit only verified MIDI and MP4
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- 'APM-Assets/MIDI/Красива - Перемотка - Full-Fidelity A Playable - Lite.midi' 'APM-Assets/MP4/Красива - Перемотка - Full-Fidelity A Playable - Lite.mp4'
+          if ! git diff --cached --quiet; then
+            git commit -m 'Archive verified Krasiva Full-Fidelity A Playable Lite MIDI and MP4'
+            git fetch origin main
+            git rebase origin/main
+            git push origin HEAD:main
+          fi
+          git rev-parse HEAD
+          git ls-tree HEAD -- 'APM-Assets/MIDI/Красива - Перемотка - Full-Fidelity A Playable - Lite.midi' 'APM-Assets/MP4/Красива - Перемотка - Full-Fidelity A Playable - Lite.mp4'
