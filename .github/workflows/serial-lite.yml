@@ -1,0 +1,62 @@
+name: Archive serial Lite samples
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/serial-lite.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: APM-Assets
+      - name: Verify APM artifacts and inspect timing before private archival
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p APM-Assets/{MP4,MIDI}
+          fetch() {
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/Serpens-HBC672/Audio-Processing-Misc/actions/artifacts/$1/zip" -o "$3.zip"
+            echo "$2  $3.zip" | sha256sum -c -
+          }
+          fetch 18372376182 838f8e7be905efdafbe9afbaaa870bc8440eed26156def083b68350879ef4e06 piano-Flight-Of-The-Silverbird
+          fetch 18371923369 23ba91a859dcc46762196c418c03b0101a7cbea749a881f52bb886df9608292c Flight-Of-The-Silverbird-A-Lite
+          fetch 18371003850 cf906bd94ba8a9ad0c6eaf2ffea5a9f2f8ae30f774b8330d562ead89095e31f5 analysis-Flight-Of-The-Silverbird
+          fetch 18368560843 fc16db10d105a0dad909494aecd27eda16c280b906ac1fe4038cddb84d7eea88 analysis-Sukidakara
+          fetch 18368427183 2995a7e7525248d0eaa389cb5420ac4a830560221ca4363c49cdc9a4b2663fc8 piano-Sukidakara
+          fetch 18368153293 ffd0baeffcc5bb40378a78905ff1261530f8e43c87c6711e3e75f67c320d7606 Sukidakara-A-Lite
+          fetch 18362760605 3c6fc8b4533bce3836af7444bbac274b2b3f0885f05bfa62dc91a44e0205ae8c Akuma-no-Ko-A-Lite
+          fetch 18361782542 ab1dfcb1fe42e30dbacfac2e38adb08038bdacc89b6e18b8b329a99038e596fd piano-Akuma-no-Ko
+          fetch 18361752516 bf6a442566319bb152317162038c77f4b22e2f649bc30d72ce5215b4e60a334f analysis-Akuma-no-Ko
+          fetch 18357276293 d8c7ba32e0eaf2731a28573cb51a0f87b6e0ace2890d8b853662f0678628f9ff analysis-STYX-HELIX
+          fetch 18357247700 059022052cd39709e49f36cbcf7f5e74ad9877cb7f58a53217abe01d8fb794da piano-STYX-HELIX
+          fetch 18356897353 ff99600f3ba8c5ac27c25e0d3cd8d39405fedb67308406829c16cdd6fdd2d7f2 STYX-HELIX-A-Lite
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          for key,seconds,sha in [["STYX-HELIX","291.160000","1e559f8fe89f0fddbfab5e1190b8da8dbd47cd8165f3a75feeb5a2dc56c11ad7"],["Sukidakara","298.663764","b12f77da0e1a99b5138e8bfc92726485aa468304858bac8e5808faa9d529ddfc"],["Akuma-no-Ko","227.679887","522a6b8565f6303c0e96942b19b89f8a02b9a1aa15f977c1909e0bfc263f49f7"],["Flight-Of-The-Silverbird","201.793016","49083da5b35a03eb675a37ba2107aa5f5cea7808ae97fc0ea05fc65349fb0bad"]]:
+              video=key+'-A-Lite.mp4'
+              data=zipfile.ZipFile(key+'-A-Lite.zip').read(video)
+              assert hashlib.sha256(data).hexdigest()==sha
+              piano=zipfile.ZipFile('piano-'+key+'.zip')
+              analysis=zipfile.ZipFile('analysis-'+key+'.zip')
+              for dest,blob in [('MP4/'+video,data),('MIDI/'+key+'-A.mid',piano.read('piano.mid')),('MIDI/'+key+'-source.mid',analysis.read('source.mid'))]:
+                  p=Path('APM-Assets')/dest
+                  if p.exists(): assert p.read_bytes()==blob
+                  else: p.write_bytes(blob)
+              song=json.loads(piano.read('piano.json'))
+              ns=song['notes']
+              print('TIMES',key,seconds,'first',min(n['start'] for n in ns),'last onset',max(n['start'] for n in ns),'last up',max(n['start']+n['dur'] for n in ns),'last pedal',max([0]+[n['end'] for n in song['sustain']]),'late notes',sum(n['start']>float(seconds) for n in ns),'last control',max([0]+[c['time'] for c in song['controls'] if c['controller'] in (64,66)]))
+          PY
+          if ! command -v ffmpeg; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          ffmpeg -hide_banner -i APM-Assets/MP4/Akuma-no-Ko-A-Lite.mp4 -af silencedetect=n=-55dB:d=0.5 -vn -f null - 2>&1 | tail -12
+          git add -- APM-Assets/MP4 APM-Assets/MIDI
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --cached --quiet && exit 0
+          git commit -m 'Archive four verified serial Full-Fidelity A Lite performances and their MIDI'
+          git push origin HEAD:main
